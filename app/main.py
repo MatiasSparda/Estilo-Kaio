@@ -1565,11 +1565,11 @@ class EstiloKaioApp(ctk.CTk):
             cpu_note = ""
             if getattr(self, "gemma_backend", "cpu") == "cpu":
                 cpu_note = (
-                    " En CPU: borrador ~5 s; Gemma puede tardar 1–3 min o timeout."
+                    " En CPU: borrador Hy/Marian rápido; Gemma puede tardar 1–3 min o timeout."
                 )
             return (
-                f"OCR → Offline y Gemma en paralelo (mismo original). "
-                f"Se muestra Offline ya; Gemma reemplaza al terminar.{cpu_note}"
+                f"OCR → borrador Hy-MT2 (Ollama) o Marian + Gemma en paralelo. "
+                f"Se muestra el borrador ya; Gemma reemplaza al terminar.{cpu_note}"
             )
         return (
             f"OCR → Gemma local. "

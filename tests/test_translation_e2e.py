@@ -53,6 +53,7 @@ def test_pipeline_gemma_error_keeps_draft_mocked():
     gemma_err = [{"label": "A", "translated": "[Error: timeout]", "source_text": "Hi"}]
 
     with (
+        patch("app.hy_translate.is_available", return_value=False),
         patch("app.offline_translate.translate_blocks", return_value=draft),
         patch("app.gemma_translate.is_server_running", return_value=True),
         patch("app.gemma_translate.translate_blocks", return_value=gemma_err),

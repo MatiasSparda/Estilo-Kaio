@@ -54,7 +54,7 @@ Los atajos son **globales** (`RegisterHotKey` en Windows): funcionan con DOSBox/
 | Modo | Qué hace |
 |------|----------|
 | **Offline** | Marian EN→ES local, ~1–4 s, sin Gemma |
-| **Offline + Gemma** | OCR una vez → borrador Offline ya visible + Gemma en paralelo reemplaza al terminar. En CPU: borrador ~5 s; Gemma 1–3 min o timeout |
+| **Offline + Gemma** | OCR una vez → borrador **Hy-MT2** (Ollama, si está) o Marian + Gemma en paralelo. En CPU: draft rápido; Gemma 1–3 min o timeout |
 | **Gemma** | Solo Gemma (LiteRT) |
 
 Orquestación en `app/translation_pipeline.py` (threads + callbacks; no duplica lógica en la UI).

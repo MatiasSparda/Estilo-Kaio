@@ -586,8 +586,8 @@ class TranslatorOverlayOver:
 
 
 TRANSLATION_PROVIDERS = {
-    "offline": "Offline · ~1–4 s",
-    "offline_gemma": "Offline + Gemma · ~5 s offline; Gemma CPU 1–3 min",
+    "offline": "Offline Marian · ~1–4 s",
+    "offline_gemma": "Hy/Marian + Gemma · draft ~0.1–5 s; Gemma CPU 1–3 min",
     "gemma": "Gemma (IA local) · ~15–40 s",
 }
 
@@ -603,7 +603,7 @@ TRANSLATION_PROVIDER_ALIASES = {
 
 TRANSLATION_PROVIDER_ETA = {
     "offline": "~1–4 s",
-    "offline_gemma": "~5 s offline; Gemma CPU 1–3 min",
+    "offline_gemma": "~0.1 s Hy / ~5 s Marian; Gemma CPU 1–3 min",
     "gemma": "~15–40 s",
 }
 

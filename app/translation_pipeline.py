@@ -1,4 +1,7 @@
-"""Orquestación única: offline | offline_gemma | gemma."""
+"""Orquestación única: offline | offline_gemma | gemma.
+
+offline_gemma: borrador Hy-MT2 (Ollama) si está; si no, Marian. Gemma en paralelo.
+"""
 
 from __future__ import annotations
 
@@ -102,22 +105,34 @@ def _run_gemma_only(corrected, src: str, tgt: str, callbacks: TranslationCallbac
         _notify(callbacks.on_fatal, str(e))
 
 
+def _draft_translate_blocks(corrected, src: str, tgt: str) -> list:
+    """Hy-MT2 si Ollama lo tiene; si no, Marian offline."""
+    from . import hy_translate
+    from .offline_translate import translate_blocks as offline_blocks
+
+    if hy_translate.is_available():
+        try:
+            return hy_translate.translate_blocks(corrected, src, tgt)
+        except Exception:
+            pass
+    return offline_blocks(corrected, src, tgt, review=False)
+
+
 def _run_offline_gemma_parallel(
     corrected, src: str, tgt: str, callbacks: TranslationCallbacks
 ) -> None:
     from .gemma_translate import is_server_running, translate_blocks as gemma_blocks
-    from .offline_translate import translate_blocks as offline_blocks
 
-    offline_out: list = []
+    draft_out: list = []
     gemma_out: list = []
     gemma_note: list[str] = []
     timeout = gemma_timeout_for(combined_source_text(corrected))
 
-    def run_offline():
+    def run_draft():
         try:
-            offline_out.append(offline_blocks(corrected, src, tgt, review=False))
+            draft_out.append(_draft_translate_blocks(corrected, src, tgt))
         except Exception as e:
-            offline_out.append(
+            draft_out.append(
                 [
                     {
                         "label": "Error",
@@ -138,13 +153,13 @@ def _run_offline_gemma_parallel(
         except Exception as e:
             gemma_note.append(str(e))
 
-    t_off = threading.Thread(target=run_offline, daemon=True)
+    t_draft = threading.Thread(target=run_draft, daemon=True)
     t_gem = threading.Thread(target=run_gemma, daemon=True)
-    t_off.start()
+    t_draft.start()
     t_gem.start()
-    t_off.join()
+    t_draft.join()
 
-    draft = offline_out[0] if offline_out else []
+    draft = draft_out[0] if draft_out else []
     draft_errs = extract_translation_errors(draft)
     if draft_errs:
         _notify(callbacks.on_fatal, draft_errs[0])
@@ -165,7 +180,7 @@ def _run_offline_gemma_parallel(
     if note == "off":
         _notify(
             callbacks.on_gemma_error,
-            "Gemma apagado — solo borrador Offline",
+            "Gemma apagado — solo borrador (Hy/Marian)",
         )
     else:
         _notify(callbacks.on_gemma_error, note)
