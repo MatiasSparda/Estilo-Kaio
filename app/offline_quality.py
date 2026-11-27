@@ -16,14 +16,45 @@ _TITLE_CASE = re.compile(
 _KEEP_TOKEN = re.compile(r"\b\d+[A-Za-z]\b")
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_LIST_ITEM = re.compile(
+    r"^(?:"
+    r"[\u2022\u2023\u25E6\u2043•·‣▪◦‧\-\*]|"
+    r"\d+[\.\)]"
+    r")\s+\S"
+)
+
+
+def is_list_item_line(line: str) -> bool:
+    s = (line or "").strip()
+    return bool(s and _LIST_ITEM.match(s))
+
+
+def _should_join_wrapped_lines(prev: str, cur: str) -> bool:
+    """True = misma línea envuelta (diálogo). False = párrafo/lista nueva."""
+    if not prev or not cur:
+        return False
+    if is_list_item_line(prev) or is_list_item_line(cur):
+        return False
+    prev_s = prev.rstrip()
+    if prev_s.endswith((".", "?", "!", "…", ":", ";", '"', "'")):
+        # Tras fin de oración: nuevo bloque visual (Steam, guías, listas).
+        return False
+    # Continuación tipográfica de wrap: minúscula / conector
+    first = cur.lstrip()[:1]
+    if first and first.islower():
+        return True
+    # Mayúscula tras coma/guion incompleto → aún wrap dudoso; no unir
+    if prev_s.endswith((",", ";", "—", "-")):
+        return True
+    return False
 
 
 def preprocess_english(text: str) -> str:
-    """Normaliza OCR/diálogo antes de Marian."""
+    """Normaliza OCR/diálogo antes de Marian. Conserva párrafos y bullets."""
     t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     t = t.replace("„", '"').replace("“", '"').replace("”", '"').replace("‟", '"')
     t = t.replace("‚", "'").replace("‘", "'").replace("’", "'")
-    # Líneas de diálogo OCR → un párrafo (Marian pierde imperativos si se corta mal).
+    # Une solo wraps de diálogo; no aplastar listas / párrafos espaciados.
     lines = [ln.strip() for ln in t.split("\n")]
     paras: list[str] = []
     buf: list[str] = []
@@ -33,8 +64,15 @@ def preprocess_english(text: str) -> str:
                 paras.append(" ".join(buf))
                 buf = []
             paras.append("")
-        else:
+            continue
+        if not buf:
+            buf = [ln]
+            continue
+        if _should_join_wrapped_lines(buf[-1], ln):
             buf.append(ln)
+        else:
+            paras.append(" ".join(buf))
+            buf = [ln]
     if buf:
         paras.append(" ".join(buf))
     t = "\n".join(paras)
@@ -47,6 +85,33 @@ def preprocess_english(text: str) -> str:
     t = re.sub(r"[ \t]{2,}", " ", t)
     return t.strip()
 
+
+def expand_block_spacing(text: str) -> str:
+    """Aire visual: línea en blanco entre párrafos / ítems de lista."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    if len(lines) <= 1:
+        return (text or "").strip()
+    out: list[str] = []
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        if not s:
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if out and out[-1] != "":
+            prev = out[-1]
+            if is_list_item_line(s) or is_list_item_line(prev):
+                out.append("")
+            elif prev.rstrip().endswith((".", "?", "!", "…")):
+                out.append("")
+        out.append(s)
+    # Colapsar blancos triples
+    cleaned: list[str] = []
+    for ln in out:
+        if ln == "" and cleaned and cleaned[-1] == "":
+            continue
+        cleaned.append(ln)
+    return "\n".join(cleaned).strip()
 
 def protect_fragile(text: str) -> tuple[str, list[str]]:
     """Placeholder estable para Title Case. Moneda (7D) Marian ya la conserva."""

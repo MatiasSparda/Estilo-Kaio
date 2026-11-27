@@ -1,6 +1,7 @@
 """Orquestación única: offline | offline_gemma | gemma.
 
-offline_gemma: borrador Hy-MT2 (Ollama) si está; si no, Marian. Gemma en paralelo.
+offline: Hy-MT2 (Ollama) si está; si no, Marian.
+offline_gemma: mismo draft Hy/Marian + IA local en paralelo.
 """
 
 from __future__ import annotations
@@ -76,11 +77,27 @@ def _notify(cb: Callable | None, *args) -> None:
         cb(*args)
 
 
-def _run_offline_only(corrected, src: str, tgt: str, callbacks: TranslationCallbacks) -> None:
-    from .offline_translate import translate_blocks as offline_blocks
+def translate_text_offline(text: str, src: str, tgt: str) -> str:
+    """Offline: Hy-MT2 (Ollama) si está; si no, Marian."""
+    from . import hy_translate
+    from .offline_translate import translate_text as marian_text
 
+    if hy_translate.is_available():
+        try:
+            return hy_translate.translate_text(text, src, tgt)
+        except Exception:
+            pass
+    return marian_text(text, src, tgt)
+
+
+def translate_blocks_offline(corrected, src: str, tgt: str) -> list:
+    """Offline por bloques: Hy-MT2 si está; si no, Marian."""
+    return _draft_translate_blocks(corrected, src, tgt)
+
+
+def _run_offline_only(corrected, src: str, tgt: str, callbacks: TranslationCallbacks) -> None:
     try:
-        results = offline_blocks(corrected, src, tgt, review=False)
+        results = translate_blocks_offline(corrected, src, tgt)
         errs = extract_translation_errors(results)
         if errs:
             _notify(callbacks.on_fatal, errs[0])

@@ -109,10 +109,54 @@ def test_pipeline_offline_gemma_falls_back_marian():
     assert marian.called
 
 
+def test_pipeline_offline_prefers_hy():
+    from app.translation_pipeline import TranslationCallbacks, run_translation
+
+    out = [{"label": "A", "translated": "Hy", "source_text": "Hi"}]
+    with (
+        patch("app.hy_translate.is_available", return_value=True),
+        patch("app.hy_translate.translate_blocks", return_value=out) as hy_blocks,
+        patch("app.offline_translate.translate_blocks") as marian,
+    ):
+        finals: list = []
+        run_translation(
+            [{"text": "Hi"}],
+            provider="offline",
+            src="en",
+            tgt="es",
+            callbacks=TranslationCallbacks(on_final=finals.append),
+        )
+    assert finals == [out]
+    assert hy_blocks.called
+    assert not marian.called
+
+
+def test_pipeline_offline_falls_back_marian():
+    from app.translation_pipeline import TranslationCallbacks, run_translation
+
+    out = [{"label": "A", "translated": "Marian", "source_text": "Hi"}]
+    with (
+        patch("app.hy_translate.is_available", return_value=False),
+        patch("app.offline_translate.translate_blocks", return_value=out) as marian,
+    ):
+        finals: list = []
+        run_translation(
+            [{"text": "Hi"}],
+            provider="offline",
+            src="en",
+            tgt="es",
+            callbacks=TranslationCallbacks(on_final=finals.append),
+        )
+    assert finals == [out]
+    assert marian.called
+
+
 if __name__ == "__main__":
     test_build_user_prompt_spanish()
     test_translate_text_uses_ollama_chat()
     test_translate_blocks_shape()
     test_pipeline_offline_gemma_prefers_hy_draft()
     test_pipeline_offline_gemma_falls_back_marian()
+    test_pipeline_offline_prefers_hy()
+    test_pipeline_offline_falls_back_marian()
     print("ALL TESTS PASSED")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import math
 import re
 import time
@@ -554,23 +553,29 @@ class OCREngine:
             f"Motor pedido: {ENGINE_LABELS.get(self.engine_id, self.engine_id)}",
             self._rapidocr.status_message(),
         ]
-        # No cargar WinRT/OneOCR aca: importar winrt o MS-ORT rompe RapidOCR
-        # en el mismo proceso. Solo detallar el motor activo / ya instanciado.
-        if self.engine_id == "oneocr" or self._oneocr is not None:
+        # No instanciar OneOCR/WinRT/EasyOCR solo para status (powershell/DLL ~1s+).
+        # Solo detallar motores ya cargados; el resto se verifica al usar / Preparar.
+        if self._oneocr is not None:
             try:
-                parts.append(self._get_oneocr().status_message())
+                parts.append(self._oneocr.status_message())
             except Exception as e:
                 parts.append(f"OneOCR: {e}")
-        elif self.engine_id == "easyocr" or self._easyocr is not None:
+        elif self.engine_id == "oneocr":
+            parts.append("OneOCR: se verifica al capturar o «Preparar OneOCR»")
+        if self._easyocr is not None:
             try:
-                parts.append(self._get_easyocr().status_message())
+                parts.append(self._easyocr.status_message())
             except Exception as e:
                 parts.append(f"EasyOCR: {e}")
-        elif self.engine_id == "winrt" or self._winrt is not None:
+        elif self.engine_id == "easyocr":
+            parts.append("EasyOCR: se verifica al capturar o instalar")
+        if self._winrt is not None:
             try:
-                parts.append(self._get_winrt().status_message())
+                parts.append(self._winrt.status_message())
             except Exception as e:
                 parts.append(f"WinRT: {e}")
+        elif self.engine_id == "winrt":
+            parts.append("WinRT: se verifica al capturar")
         if self.last_used_backend_id:
             parts.insert(
                 1, f"Último usado: {ENGINE_LABELS.get(self.last_used_backend_id)}"
@@ -612,7 +617,7 @@ class OCREngine:
             b.img_h = best_h
         return content
 
-    async def extract_blocks_async(self, image: Image.Image) -> list[TextBlock]:
+    def _extract_blocks_sync(self, image: Image.Image) -> list[TextBlock]:
         t0 = time.perf_counter()
         self.last_ocr_truncated = False
         self.last_ocr_joined = ""
@@ -693,24 +698,30 @@ class OCREngine:
             ]
         return []
 
+    async def extract_blocks_async(self, image: Image.Image) -> list[TextBlock]:
+        return self._extract_blocks_sync(image)
+
     async def extract_lines_async(self, image: Image.Image) -> list[OcrLineBox]:
+        return self.extract_lines(image)
+
+    async def extract_text_async(self, image):
+        return self.extract_text(image)
+
+    def extract_lines(self, image) -> list[OcrLineBox]:
+        # Cuerpo sync (async solo por API legacy); evitar asyncio.run anidado con WinRT.
         backend = self.resolve_backend()
         if backend is None:
             return []
         lines, _, _ = self._recognize_best_variant(image, backend)
         return lines
 
-    async def extract_text_async(self, image):
-        blocks = await self.extract_blocks_async(image)
-        if len(blocks) == 1 and blocks[0].text.startswith(("[OCR no disponible]", "[Error OCR")):
-            return blocks[0].text
-        return "\n\n".join(b.text for b in blocks if b.text.strip()).strip()
-
-    def extract_lines(self, image) -> list[OcrLineBox]:
-        return asyncio.run(self.extract_lines_async(image))
-
     def extract_blocks(self, image) -> list[TextBlock]:
-        return asyncio.run(self.extract_blocks_async(image))
+        return self._extract_blocks_sync(image)
 
     def extract_text(self, image):
-        return asyncio.run(self.extract_text_async(image))
+        blocks = self.extract_blocks(image)
+        if len(blocks) == 1 and blocks[0].text.startswith(
+            ("[OCR no disponible]", "[Error OCR")
+        ):
+            return blocks[0].text
+        return "\n\n".join(b.text for b in blocks if b.text.strip()).strip()

@@ -3,12 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import io
-from typing import Any
+from typing import Any, Coroutine, TypeVar
 
 from PIL import Image
 
 from ..ocr_types import OcrLineBox, OCR_LANGUAGE_CANDIDATES
+
+T = TypeVar("T")
+
+
+def run_coro(coro: Coroutine[Any, Any, T]) -> T:
+    """Ejecuta coroutine aunque ya haya un event loop (p.ej. OCREngine.extract_*)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 _winrt_loaded = False
 _winrt_ok = False
@@ -226,7 +239,7 @@ class WinRtBackend:
         if not self.ocr_engine:
             return []
         try:
-            result = asyncio.run(self._recognize_async(image))
+            result = run_coro(self._recognize_async(image))
             return _lines_from_result(result)
         except Exception as e:
             self.last_error = str(e)

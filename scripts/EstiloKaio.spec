@@ -17,7 +17,10 @@ if not os.path.isdir(offline_model) or not os.listdir(offline_model):
         "Falta build/offline-en-es. Corre: python scripts/prepare_offline_model.py"
     )
 
+assets_dir = os.path.join(repo_root, "app", "assets")
 datas = [(offline_model, "offline-en-es")]
+if os.path.isdir(assets_dir):
+    datas.append((assets_dir, "app/assets"))
 binaries = []
 hiddenimports = [
     "customtkinter",
@@ -36,8 +39,13 @@ hiddenimports = [
     "app.guide_importer",
     "app.guide_parser",
     "app.ui_theme",
+    "app.ui_icons",
+    "app.ui_kit",
+    "app.ui_shell",
+    "app.ui_panels",
     "app.proper_nouns",
     "app.gemma_translate",
+    "app.hy_translate",
     "app.global_hotkeys",
     "app.translation_pipeline",
     "app.translator",

@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -34,8 +35,8 @@ MODEL_PRESETS: dict[str, dict[str, str]] = {
 }
 
 BACKEND_LABELS = {
-    "cpu": "RAM (CPU)",
-    "gpu": "VRAM (GPU)",
+    "cpu": "CPU",
+    "gpu": "GPU",
 }
 
 _preferred_backend: str = "cpu"
@@ -101,12 +102,29 @@ def write_litert_config(
     return path
 
 
-def is_server_running(timeout: float = 1.5) -> bool:
+_running_cache_at: float = 0.0
+_running_cache_val: bool = False
+_RUNNING_CACHE_TTL_S = 1.25
+
+
+def invalidate_server_running_cache() -> None:
+    global _running_cache_at
+    _running_cache_at = 0.0
+
+
+def is_server_running(timeout: float = 0.2) -> bool:
+    """Probe LiteRT. Default corto (UI); cache TTL evita N×timeout al armar paneles."""
+    global _running_cache_at, _running_cache_val
+    now = time.monotonic()
+    if timeout <= 0.35 and (now - _running_cache_at) < _RUNNING_CACHE_TTL_S:
+        return _running_cache_val
     try:
         r = requests.get(f"{LITERT_BASE}/v1/models", timeout=timeout)
-        return r.status_code == 200
+        _running_cache_val = r.status_code == 200
     except Exception:
-        return False
+        _running_cache_val = False
+    _running_cache_at = time.monotonic()
+    return _running_cache_val
 
 
 def list_models(timeout: float = 3.0) -> list[str]:
@@ -747,7 +765,8 @@ class LiteRTManager:
         import time
 
         for _ in range(40):
-            if self.is_running():
+            invalidate_server_running_cache()
+            if is_server_running(timeout=0.5):
                 if progress:
                     progress("Gemma (LiteRT) listo.")
                 return True
@@ -760,6 +779,7 @@ class LiteRTManager:
         )
 
     def stop_server(self) -> dict:
+        invalidate_server_running_cache()
         killed: list[str] = []
         errors: list[str] = []
         if os.name == "nt":

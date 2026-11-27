@@ -586,9 +586,9 @@ class TranslatorOverlayOver:
 
 
 TRANSLATION_PROVIDERS = {
-    "offline": "Offline Marian · ~1–4 s",
-    "offline_gemma": "Hy/Marian + Gemma · draft ~0.1–5 s; Gemma CPU 1–3 min",
-    "gemma": "Gemma (IA local) · ~15–40 s",
+    "offline": "Offline",
+    "offline_gemma": "Offline + IA",
+    "gemma": "IA local",
 }
 
 # Alias de configs antiguas (Argos/Google/online → offline).
@@ -602,8 +602,8 @@ TRANSLATION_PROVIDER_ALIASES = {
 }
 
 TRANSLATION_PROVIDER_ETA = {
-    "offline": "~1–4 s",
-    "offline_gemma": "~0.1 s Hy / ~5 s Marian; Gemma CPU 1–3 min",
+    "offline": "~0.1 s Hy / ~1–4 s Marian",
+    "offline_gemma": "~0.1 s draft / IA CPU 1–3 min",
     "gemma": "~15–40 s",
 }
 
@@ -635,17 +635,17 @@ class Translator:
                 return "[Sin texto para traducir]"
             text = correct_ocr_text(text)
             if self.provider == "offline":
-                from .offline_translate import translate_text as offline_text
+                from .translation_pipeline import translate_text_offline
 
-                return offline_text(text, self.source, self.target)
+                return translate_text_offline(text, self.source, self.target)
             if self.provider == "offline_gemma":
                 from .gemma_translate import is_server_running
                 from .offline_translate import translate_text_with_review
 
                 if not is_server_running():
                     raise RuntimeError(
-                        "Offline + Gemma requiere Gemma iniciado. "
-                        "Usá 'Iniciar' en Traductor."
+                        "Offline + IA requiere IA local iniciada. "
+                        "Usá 'Iniciar' en la barra superior."
                     )
                 return translate_text_with_review(
                     text, self.source, self.target, timeout=35.0
@@ -664,15 +664,14 @@ class Translator:
                 return []
             blocks = correct_blocks(blocks)
             if self.provider == "offline":
-                from .offline_translate import translate_blocks as offline_blocks
+                from .translation_pipeline import translate_blocks_offline
 
-                return offline_blocks(blocks, self.source, self.target, review=False)
+                return translate_blocks_offline(blocks, self.source, self.target)
             if self.provider == "offline_gemma":
-                from .offline_translate import translate_blocks as offline_blocks
+                from .translation_pipeline import translate_blocks_offline
 
-                return offline_blocks(
-                    blocks, self.source, self.target, review=False
-                )
+                # Draft rápido (Hy/Marian); el path hotkey usa pipeline paralelo con IA.
+                return translate_blocks_offline(blocks, self.source, self.target)
             from .gemma_translate import translate_blocks as gemma_blocks
 
             return gemma_blocks(blocks, self.source, self.target, timeout=35.0)

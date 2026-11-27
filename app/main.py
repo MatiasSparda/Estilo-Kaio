@@ -43,6 +43,8 @@ from .guide_parser import (
     resolve_auto_section_id,
 )
 from . import ui_theme as theme
+from . import ui_shell
+from . import ui_panels
 
 
 def repo_root() -> str:
@@ -93,10 +95,11 @@ class EstiloKaioApp(ctk.CTk):
         super().__init__()
 
         self.title("Estilo Kaio")
-        self.minsize(780, 700)
+        self.minsize(*theme.WINDOW_MIN)
 
         ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
+        ctk.set_default_color_theme("dark-blue")
+        theme.register_fonts()
         self.configure(fg_color=theme.BG)
 
         self.sessions = []
@@ -107,12 +110,14 @@ class EstiloKaioApp(ctk.CTk):
         self.assistant_hotkey = "alt+g"
         self.stop_overlay_hotkey = "alt+x"
         self.overlay_position = None  # {"x": int, "y": int} — posición Layer (global)
-        self.window_geometry = "900x820"
+        self.window_geometry = theme.WINDOW_DEFAULT
         self.response_geometry = "780x720"
         self.auto_start_gemma = False
         self.gemma_backend = "cpu"
         self.default_ocr_engine = "oneocr"
         self.translation_provider = "offline"  # offline | offline_gemma | gemma
+        self._window_compact = False
+        self._active_tab = "guide"
 
         self.capture_manager = ScreenCaptureManager(self)
         self.translator = Translator()
@@ -124,9 +129,9 @@ class EstiloKaioApp(ctk.CTk):
         set_preferred_backend(getattr(self, "gemma_backend", "cpu"))
         write_litert_config(self.gemma_backend)
         try:
-            self.geometry(self.window_geometry or "900x820")
+            self.geometry(self.window_geometry or theme.WINDOW_DEFAULT)
         except Exception:
-            self.geometry("900x820")
+            self.geometry(theme.WINDOW_DEFAULT)
         self.apply_active_session(reload_guide=True)
         self.create_widgets()
         self.refresh_session_ui()
@@ -197,201 +202,51 @@ class EstiloKaioApp(ctk.CTk):
     # ── UI ───────────────────────────────────────────────────────────────────
 
     def create_widgets(self):
-        status_frame = ctk.CTkFrame(self, fg_color=theme.SURFACE, corner_radius=0)
-        status_frame.pack(fill="x", side="bottom")
+        ui_shell.build_status_bar(self, self)
+        ui_shell.build_header(self, self)
+        ui_shell.build_ia_strip(self, self)
+        ui_shell.build_ia_setup(self, self)
+        ui_shell.build_nav(self, self)
 
-        self.status_label = ctk.CTkLabel(
-            status_frame,
-            text="Listo",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.SUCCESS,
-        )
-        self.status_label.pack(pady=theme.PAD_SM)
+        self._content_host = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
+        self._content_host.pack(fill="both", expand=True)
 
-        top = ctk.CTkFrame(self, fg_color="transparent")
-        top.pack(fill="x", padx=theme.PAD_LG, pady=(theme.PAD, 0))
-
-        ctk.CTkLabel(
-            top,
-            text="Estilo Kaio",
-            font=ctk.CTkFont(size=22, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(side="left")
-
-        self.create_sessions_section(parent=top)
-
-        self.create_gemma_panel()
-
-        self.tabs = ctk.CTkTabview(
-            self,
-            height=520,
-            fg_color=theme.BG,
-            command=self._on_tab_changed,
-        )
-        self.tabs.pack(fill="both", expand=True, padx=theme.PAD_LG, pady=theme.PAD_SM)
-
-        tab_guide = self.tabs.add("Guía")
-        tab_translator = self.tabs.add("Traductor")
-        tab_hotkeys = self.tabs.add("Atajos")
-
-        self.create_assistant_section(tab_guide)
-        self.create_translator_section(tab_translator)
-        self.create_hotkeys_section(tab_hotkeys)
-
-        self.tabs.set("Guía")
-        self._update_conditional_ui()
-
-    def _sep(self, parent):
-        ctk.CTkFrame(parent, height=1, fg_color=theme.BORDER).pack(
-            fill="x", padx=theme.PAD, pady=theme.PAD_SM
-        )
-
-    def create_gemma_panel(self):
-        """Barra universal Gemma (guía + traducción local / híbrida)."""
-        self.gemma_panel = ctk.CTkFrame(
-            self, fg_color=theme.SURFACE, corner_radius=8, border_width=1, border_color=theme.BORDER
-        )
-        self.gemma_panel.pack(fill="x", padx=theme.PAD_LG, pady=(theme.PAD_SM, 0))
-
-        head = ctk.CTkFrame(self.gemma_panel, fg_color="transparent")
-        head.pack(fill="x", padx=theme.PAD, pady=(theme.PAD_SM, 4))
-        ctk.CTkLabel(
-            head,
-            text="Gemma (IA local)",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(side="left")
-        ctk.CTkLabel(
-            head,
-            text="Guía (Alt+G) · traducción Gemma / Offline+Gemma",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(10, 0))
-
-        gemma_row = ctk.CTkFrame(self.gemma_panel, fg_color="transparent")
-        gemma_row.pack(fill="x", padx=theme.PAD, pady=(0, 4))
-
-        ctk.CTkButton(
-            gemma_row,
-            text="Setup",
-            command=self.setup_gemma_quick,
-            width=70,
-            height=30,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            gemma_row,
-            text="Iniciar",
-            command=self.start_gemma_quick,
-            width=80,
-            height=30,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            gemma_row,
-            text="Detener",
-            command=self.stop_gemma_quick,
-            width=80,
-            height=30,
-            fg_color=theme.DANGER,
-            hover_color=theme.DANGER_HOVER,
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            gemma_row,
-            text="Borrar viejos",
-            command=self.purge_gemma_legacy_quick,
-            width=90,
-            height=30,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left")
-
-        backend_row = ctk.CTkFrame(self.gemma_panel, fg_color="transparent")
-        backend_row.pack(fill="x", padx=theme.PAD, pady=(0, 2))
-        ctk.CTkLabel(
-            backend_row,
-            text="Memoria",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(0, 8))
-        self._gemma_backend_label_to_id = {
-            label: key for key, label in BACKEND_LABELS.items()
+        self._tab_frames = {
+            "guide": ctk.CTkFrame(self._content_host, fg_color=theme.BG, corner_radius=0),
+            "translator": ctk.CTkFrame(self._content_host, fg_color=theme.BG, corner_radius=0),
+            "hotkeys": ctk.CTkFrame(self._content_host, fg_color=theme.BG, corner_radius=0),
         }
-        self.gemma_backend_combo = ctk.CTkComboBox(
-            backend_row,
-            values=list(self._gemma_backend_label_to_id.keys()),
-            width=160,
-            command=self.on_gemma_backend_changed,
-            fg_color=theme.SURFACE_2,
-            border_color=theme.BORDER,
-        )
-        self.gemma_backend_combo.pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(
-            backend_row,
-            text=f"Modelo: {DEFAULT_MODEL}",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left")
+        self._tabs_built: set[str] = set()
+        # Solo Guía al arrancar; Traductor/Atajos al primer click (menos widgets).
+        ui_panels.build_guide_panel(self, self._tab_frames["guide"])
+        self._tabs_built.add("guide")
 
-        self.gemma_status_label = ctk.CTkLabel(
-            self.gemma_panel,
-            text=self._gemma_status_text(),
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.gemma_status_label.pack(anchor="w", padx=theme.PAD, pady=(2, 2))
-
-        self.auto_start_gemma_var = ctk.BooleanVar(value=self.auto_start_gemma)
-        ctk.CTkCheckBox(
-            self.gemma_panel,
-            text="Iniciar Gemma al abrir Estilo Kaio",
-            variable=self.auto_start_gemma_var,
-            command=self.on_auto_start_changed,
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(anchor="w", padx=theme.PAD, pady=(0, theme.PAD_SM))
-
-    def _on_tab_changed(self, _tab_name=None):
-        # Gemma queda fija; solo Layer/Over sigue siendo condicional
-        self._update_layer_controls_visibility()
-
-    def _update_conditional_ui(self):
-        """Sincroniza controles condicionales (Layer vs Over)."""
-        self._update_layer_controls_visibility()
-
-    def _update_layer_controls_visibility(self):
-        """Colocar ventana: solo con vista Layer."""
-        if not hasattr(self, "layer_controls_frame"):
-            return
-        mode = getattr(self, "overlay_mode", "layer") or "layer"
-        packed = self.layer_controls_frame.winfo_manager() == "pack"
-        if mode == "layer" and not packed:
-            kwargs = {"anchor": "w", "fill": "x", "pady": (theme.PAD_SM, 0)}
-            if hasattr(self, "translator_hotkey_label"):
-                kwargs["before"] = self.translator_hotkey_label
-            self.layer_controls_frame.pack(**kwargs)
-        elif mode != "layer" and packed:
-            self.layer_controls_frame.pack_forget()
+        self._sync_gemma_backend_combo()
+        self._refresh_gemma_status()
+        self._switch_tab("guide")
+        self._update_conditional_ui()
+        # OCR status (OneOCR) diferido: no bloquear primer paint
+        self.after(50, self._deferred_startup_status)
 
     def create_sessions_section(self, parent=None):
         parent = parent or self
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(side="right")
+        row.pack(side="left", padx=(0, 8))
 
         ctk.CTkLabel(
-            row, text="Sesión", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED
+            row, text="Sesión", font=theme.font_ui(11), text_color=theme.TEXT_MUTED
         ).pack(side="left", padx=(0, 6))
 
         self.session_combo = ctk.CTkComboBox(
             row,
             values=["Sesión principal"],
             command=self.on_session_selected,
-            width=180,
-            font=ctk.CTkFont(size=12),
+            width=160,
+            height=28,
+            font=theme.font_ui(11),
             fg_color=theme.SURFACE,
             border_color=theme.BORDER,
+            button_color=theme.SURFACE_3,
         )
         self.session_combo.pack(side="left", padx=(0, 6))
 
@@ -399,10 +254,12 @@ class EstiloKaioApp(ctk.CTk):
             row,
             values=["Acciones…", "Nueva sesión", "Renombrar", "Eliminar"],
             command=self._on_session_action,
-            width=120,
+            width=110,
+            height=28,
             fg_color=theme.SECONDARY,
             button_color=theme.SECONDARY,
             button_hover_color=theme.SECONDARY_HOVER,
+            font=theme.font_ui(11),
         )
         self.session_actions.set("Acciones…")
         self.session_actions.pack(side="left")
@@ -416,599 +273,135 @@ class EstiloKaioApp(ctk.CTk):
         elif choice == "Eliminar":
             self.delete_session()
 
-    def create_hotkeys_section(self, parent):
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.pack(fill="both", expand=True, padx=theme.PAD, pady=theme.PAD)
-
-        ctk.CTkLabel(
-            frame,
-            text="Atajos de teclado",
-            font=ctk.CTkFont(size=18, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(anchor="w", pady=(theme.PAD_SM, 4))
-
-        ctk.CTkLabel(
-            frame,
-            text="Formato: alt+t, ctrl+shift+t, f8…",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(anchor="w", pady=(0, 4))
-        ctk.CTkLabel(
-            frame,
-            text="En Windows los atajos son globales (RegisterHotKey): "
-            "funcionan en DOSBox/emuladores aunque el juego tenga el foco. "
-            "Si falla el registro, probá F9 o Pause en lugar de Alt+…",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-            wraplength=640,
-            justify="left",
-        ).pack(anchor="w", pady=(0, theme.PAD_SM))
-
-        row = ctk.CTkFrame(frame, fg_color="transparent")
-        row.pack(fill="x", pady=theme.PAD_SM)
-
-        ctk.CTkLabel(
-            row, text="Traducir", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 6))
-        self.translate_hotkey_entry = ctk.CTkEntry(
-            row,
-            width=120,
-            font=ctk.CTkFont(size=12),
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.translate_hotkey_entry.insert(0, self.translate_hotkey)
-        self.translate_hotkey_entry.pack(side="left", padx=(0, 12))
-
-        ctk.CTkLabel(
-            row, text="Guía", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 6))
-        self.assistant_hotkey_entry = ctk.CTkEntry(
-            row,
-            width=120,
-            font=ctk.CTkFont(size=12),
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.assistant_hotkey_entry.insert(0, self.assistant_hotkey)
-        self.assistant_hotkey_entry.pack(side="left", padx=(0, 12))
-
-        ctk.CTkLabel(
-            row,
-            text="Cerrar overlay",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(0, 6))
-        self.stop_overlay_hotkey_entry = ctk.CTkEntry(
-            row,
-            width=120,
-            font=ctk.CTkFont(size=12),
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.stop_overlay_hotkey_entry.insert(0, self.stop_overlay_hotkey)
-        self.stop_overlay_hotkey_entry.pack(side="left")
-
-        ctk.CTkLabel(
-            frame,
-            text="Traducir NO es continuo: solo al pulsar el atajo. "
-            "Cerrar overlay apaga Over/Layer (también ESC / click derecho en Over).",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-            wraplength=520,
-            justify="left",
-        ).pack(anchor="w", pady=(6, 0))
-
-        ctk.CTkButton(
-            frame,
-            text="Aplicar atajos",
-            width=160,
-            height=36,
-            command=self.apply_hotkeys_from_ui,
-            fg_color=theme.PRIMARY,
-            hover_color=theme.PRIMARY_HOVER,
-        ).pack(anchor="w", pady=theme.PAD)
-
-        self._sep(frame)
-
-        ctk.CTkLabel(
-            frame,
-            text="Motor OCR",
-            font=ctk.CTkFont(size=14, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(anchor="w", pady=(theme.PAD_SM, 4))
-
-        ocr_engine_row = ctk.CTkFrame(frame, fg_color="transparent")
-        ocr_engine_row.pack(anchor="w", pady=(0, 4))
-        ctk.CTkLabel(
-            ocr_engine_row,
-            text="Motor (esta sesión)",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(0, 8))
-        self._ocr_engine_label_to_id = {
-            "OneOCR (recomendado)": "oneocr",
-            "RapidOCR (escena/pixel)": "rapidocr",
-            "EasyOCR": "easyocr",
-            "Windows OCR": "winrt",
-        }
-        self.ocr_engine_combo = ctk.CTkComboBox(
-            ocr_engine_row,
-            values=list(self._ocr_engine_label_to_id.keys()),
-            width=260,
-            command=self.on_ocr_engine_changed,
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.ocr_engine_combo.pack(side="left")
-
-        self.ocr_engine_hint = ctk.CTkLabel(
-            frame,
-            text="Diálogo pixel / CRPG: OneOCR (recomendado). RapidOCR: escenas amplias.",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-            wraplength=640,
-            justify="left",
-        )
-        self.ocr_engine_hint.pack(anchor="w", pady=(0, 4))
-
-        self.ocr_status_label = ctk.CTkLabel(
-            frame,
-            text="",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-            wraplength=640,
-            justify="left",
-        )
-        self.ocr_status_label.pack(anchor="w", pady=(4, 6))
-
-        ocr_btns = ctk.CTkFrame(frame, fg_color="transparent")
-        ocr_btns.pack(anchor="w", pady=4)
-
-        ctk.CTkButton(
-            ocr_btns,
-            text="Actualizar OCR",
-            width=120,
-            height=32,
-            command=self._refresh_ocr_status,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left", padx=(0, 6))
-
-        ctk.CTkButton(
-            ocr_btns,
-            text="Preparar OneOCR",
-            width=130,
-            height=32,
-            command=self.prepare_oneocr_quick,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left", padx=(0, 6))
-
-        ctk.CTkButton(
-            ocr_btns,
-            text="Instalar EasyOCR",
-            width=130,
-            height=32,
-            command=self.install_easyocr_quick,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left", padx=(0, 6))
-
-        ctk.CTkButton(
-            ocr_btns,
-            text="Idiomas WinRT",
-            width=120,
-            height=32,
-            command=self.open_windows_language_settings,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            frame,
-            text="Correcciones OCR: editá guias/ocr_dic.txt (ej. moon=Moon, goas=gods).",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-            wraplength=640,
-            justify="left",
-        ).pack(anchor="w", pady=(theme.PAD_SM, theme.PAD))
-
-        self._refresh_ocr_status()
-
-    def create_translator_section(self, parent):
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.pack(fill="both", expand=True, padx=theme.PAD, pady=theme.PAD)
-
-        ctk.CTkLabel(
-            frame,
-            text="Traductor",
-            font=ctk.CTkFont(size=18, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(anchor="w", pady=(theme.PAD_SM, theme.PAD_SM))
-
-        ctk.CTkButton(
-            frame,
-            text="Región del traductor",
-            command=self.select_translator_region,
-            width=280,
-            height=40,
-            font=ctk.CTkFont(size=14),
-            fg_color=theme.PRIMARY,
-            hover_color=theme.PRIMARY_HOVER,
-        ).pack(anchor="w", pady=(0, 6))
-
-        self.translator_info_label = ctk.CTkLabel(
-            frame,
-            text=self.get_region_text(self.translator_region, "traductor"),
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.translator_info_label.pack(anchor="w", pady=(0, theme.PAD_SM))
-
-        lang_row = ctk.CTkFrame(frame, fg_color="transparent")
-        lang_row.pack(anchor="w", pady=theme.PAD_SM)
-
-        labels = [f"{v} ({k})" for k, v in TRANSLATOR_LANGUAGES.items()]
-        self._translator_label_to_code = {
-            f"{v} ({k})": k for k, v in TRANSLATOR_LANGUAGES.items()
-        }
-
-        ctk.CTkLabel(
-            lang_row, text="De", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 6))
-        self.source_combo = ctk.CTkComboBox(
-            lang_row,
-            values=labels,
-            width=160,
-            command=self.on_translator_langs_changed,
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.source_combo.pack(side="left", padx=(0, 10))
-
-        ctk.CTkLabel(
-            lang_row, text="→", font=ctk.CTkFont(size=14), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 10))
-
-        ctk.CTkLabel(
-            lang_row, text="A", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 6))
-        self.target_combo = ctk.CTkComboBox(
-            lang_row,
-            values=labels,
-            width=160,
-            command=self.on_translator_langs_changed,
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.target_combo.pack(side="left")
-
-        provider_row = ctk.CTkFrame(frame, fg_color="transparent")
-        provider_row.pack(fill="x", pady=(theme.PAD, 4))
-        ctk.CTkLabel(
-            provider_row,
-            text="Motor de traducción",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(0, 8))
-        self._translation_provider_label_to_id = {
-            label: key for key, label in TRANSLATION_PROVIDERS.items()
-        }
-        self.translation_provider_combo = ctk.CTkComboBox(
-            provider_row,
-            values=list(self._translation_provider_label_to_id.keys()),
-            width=320,
-            command=self.on_translation_provider_changed,
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.translation_provider_combo.pack(side="left", padx=(0, 8))
-        self.translation_provider_hint = ctk.CTkLabel(
-            frame,
-            text=self._translation_provider_hint_text(),
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.translation_provider_hint.pack(anchor="w", pady=(0, 4))
-
-        mode_row = ctk.CTkFrame(frame, fg_color="transparent")
-        mode_row.pack(anchor="w", pady=(theme.PAD_SM, 4))
-        ctk.CTkLabel(
-            mode_row,
-            text="Vista (esta sesión)",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(0, 8))
-        self.overlay_mode_combo = ctk.CTkComboBox(
-            mode_row,
-            values=["Layer (ventana)", "Over (sobre el juego)"],
-            width=220,
-            command=self.on_overlay_mode_changed,
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.overlay_mode_combo.pack(side="left")
-
-        self.layer_controls_frame = ctk.CTkFrame(frame, fg_color="transparent")
-        self.layer_controls_frame.pack(anchor="w", fill="x", pady=(theme.PAD_SM, 0))
-
-        ctk.CTkButton(
-            self.layer_controls_frame,
-            text="Colocar ventana de traducción",
-            command=self.place_overlay_position,
-            width=260,
-            height=38,
-            font=ctk.CTkFont(size=13),
-            fg_color=theme.PRIMARY,
-            hover_color=theme.PRIMARY_HOVER,
-        ).pack(anchor="w", pady=(0, 4))
-
-        self.overlay_pos_label = ctk.CTkLabel(
-            self.layer_controls_frame,
-            text=self._overlay_pos_text(),
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.overlay_pos_label.pack(anchor="w")
-
-        self.translator_hotkey_label = ctk.CTkLabel(
-            frame,
-            text=f"Atajo: {self.translate_hotkey.upper()}",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.translator_hotkey_label.pack(anchor="w", pady=(theme.PAD, theme.PAD_SM))
-
-    def create_assistant_section(self, parent):
-        frame = ctk.CTkScrollableFrame(parent, fg_color="transparent")
-        frame.pack(fill="both", expand=True, padx=4, pady=4)
-
-        # Estado de guía (compacto)
-        guide_status = ctk.CTkFrame(frame, fg_color=theme.SURFACE, corner_radius=8)
-        guide_status.pack(fill="x", padx=theme.PAD, pady=(theme.PAD_SM, theme.PAD_SM))
-
-        self.guide_info_label = ctk.CTkLabel(
-            guide_status,
-            text="Sin guía en esta sesión",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=theme.TEXT_MUTED,
-            justify="left",
-            wraplength=640,
-        )
-        self.guide_info_label.pack(anchor="w", padx=theme.PAD, pady=(theme.PAD_SM, 2))
-
-        self.guide_session_hint = ctk.CTkLabel(
-            guide_status,
-            text="La guía queda en el perfil de la sesión y se recarga al abrir.",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-            justify="left",
-            wraplength=640,
-        )
-        self.guide_session_hint.pack(anchor="w", padx=theme.PAD, pady=(0, theme.PAD_SM))
-
-        # Hero: preguntar
-        ctk.CTkLabel(
-            frame,
-            text="¿Dónde estás / qué necesitás?",
-            font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(anchor="w", padx=theme.PAD, pady=(theme.PAD, 4))
-
-        ctk.CTkLabel(
-            frame,
-            text="Ubica tu momento en la guía con Gemma (LiteRT). Iniciá Gemma arriba.",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(anchor="w", padx=theme.PAD, pady=(0, 6))
-
-        self.manual_input = ctk.CTkTextbox(
-            frame,
-            height=100,
-            font=ctk.CTkFont(size=13),
-            fg_color=theme.SURFACE,
-            text_color=theme.TEXT,
-            border_color=theme.BORDER,
-            border_width=1,
-        )
-        self.manual_input.pack(fill="x", padx=theme.PAD)
-        self.manual_input.bind("<Control-Return>", lambda e: self.manual_consult())
-
-        ask_row = ctk.CTkFrame(frame, fg_color="transparent")
-        ask_row.pack(fill="x", padx=theme.PAD, pady=theme.PAD_SM)
-
-        ctk.CTkButton(
-            ask_row,
-            text="Preguntar",
-            command=self.manual_consult,
-            width=160,
-            height=42,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            fg_color=theme.PRIMARY,
-            hover_color=theme.PRIMARY_HOVER,
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            ask_row,
-            text="Ctrl+Enter",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=10)
-
-        # Config secundaria
-        self._sep(frame)
-        ctk.CTkLabel(
-            frame,
-            text="Guía y sección",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(anchor="w", padx=theme.PAD, pady=(4, 6))
-
-        load_row = ctk.CTkFrame(frame, fg_color="transparent")
-        load_row.pack(fill="x", padx=theme.PAD, pady=2)
-
-        ctk.CTkButton(
-            load_row,
-            text="Cargar .txt",
-            command=self.load_guide_file,
-            width=120,
-            height=32,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            load_row,
-            text="Quitar guía",
-            command=self.clear_session_guide,
-            width=110,
-            height=32,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(side="left")
-
-        ctk.CTkLabel(
-            frame,
-            text="Importar desde URL",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(anchor="w", padx=theme.PAD, pady=(8, 2))
-
-        self.guide_url_entry = ctk.CTkEntry(
-            frame,
-            height=32,
-            font=ctk.CTkFont(size=12),
-            placeholder_text="https://…",
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.guide_url_entry.pack(fill="x", padx=theme.PAD, pady=(0, 4))
-
-        self.import_url_btn = ctk.CTkButton(
-            frame,
-            text="Importar URL",
-            command=self.import_guide_from_url,
-            width=130,
-            height=30,
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        )
-        self.import_url_btn.pack(anchor="w", padx=theme.PAD, pady=(0, 8))
-
-        sec_row = ctk.CTkFrame(frame, fg_color="transparent")
-        sec_row.pack(fill="x", padx=theme.PAD, pady=4)
-
-        ctk.CTkLabel(
-            sec_row, text="Sección", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 6))
-
-        self.section_combo = ctk.CTkComboBox(
-            sec_row,
-            values=[SECTION_AUTO],
-            width=340,
-            font=ctk.CTkFont(size=12),
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.section_combo.set(SECTION_AUTO)
-        self.section_combo.pack(side="left", padx=4)
-
-        filter_row = ctk.CTkFrame(frame, fg_color="transparent")
-        filter_row.pack(fill="x", padx=theme.PAD, pady=(0, 4))
-
-        ctk.CTkLabel(
-            filter_row, text="Filtrar", font=ctk.CTkFont(size=11), text_color=theme.TEXT_MUTED
-        ).pack(side="left", padx=(0, 6))
-
-        self.section_filter_entry = ctk.CTkEntry(
-            filter_row,
-            width=220,
-            font=ctk.CTkFont(size=12),
-            placeholder_text="ej. bosque, boss…",
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.section_filter_entry.pack(side="left", padx=4)
-        self.section_filter_entry.bind("<KeyRelease>", lambda e: self._refresh_section_combo())
-
-        self.section_warn_label = ctk.CTkLabel(
-            frame,
-            text="",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.WARNING,
-            wraplength=640,
-            justify="left",
-        )
-        self.section_warn_label.pack(anchor="w", pady=(0, 6), padx=theme.PAD)
-
-        # Idioma respuesta guía
-        self._sep(frame)
-        resp_row = ctk.CTkFrame(frame, fg_color="transparent")
-        resp_row.pack(fill="x", padx=theme.PAD, pady=4)
-
-        ctk.CTkLabel(
-            resp_row,
-            text="Idioma respuesta",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED,
-        ).pack(side="left", padx=(0, 6))
-
-        assistant_labels = [f"{v} ({k})" for k, v in ASSISTANT_LANGUAGES.items()]
-        self._assistant_label_to_code = {
-            f"{v} ({k})": k for k, v in ASSISTANT_LANGUAGES.items()
-        }
-
-        self.assistant_lang_combo = ctk.CTkComboBox(
-            resp_row,
-            values=assistant_labels,
-            width=180,
-            command=self.on_assistant_lang_changed,
-            fg_color=theme.SURFACE,
-            border_color=theme.BORDER,
-        )
-        self.assistant_lang_combo.pack(side="left")
-
-        self._sep(frame)
-        ctk.CTkLabel(
-            frame,
-            text="Captura del diario (OCR)",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=theme.TEXT,
-        ).pack(anchor="w", padx=theme.PAD, pady=(4, 6))
-
-        ctk.CTkButton(
-            frame,
-            text="Región del diario",
-            command=self.select_journal_region,
-            width=280,
-            height=36,
-            font=ctk.CTkFont(size=13),
-            fg_color=theme.SECONDARY,
-            hover_color=theme.SECONDARY_HOVER,
-        ).pack(anchor="w", padx=theme.PAD, pady=(0, 4))
-
-        self.journal_info_label = ctk.CTkLabel(
-            frame,
-            text=self.get_region_text(self.journal_region, "diario"),
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.journal_info_label.pack(anchor="w", padx=theme.PAD, pady=(0, 6))
-
-        self.assistant_hotkey_label = ctk.CTkLabel(
-            frame,
-            text=f"Atajo diario OCR: {self.assistant_hotkey.upper()}",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        )
-        self.assistant_hotkey_label.pack(anchor="w", padx=theme.PAD, pady=(theme.PAD_SM, 4))
-
-        ctk.CTkLabel(
-            frame,
-            text="Gemma (barra arriba) alimenta la guía y la traducción local / híbrida.",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED,
-        ).pack(anchor="w", padx=theme.PAD, pady=(0, theme.PAD))
+    def _ensure_tab_built(self, key: str):
+        built = getattr(self, "_tabs_built", None)
+        if built is None:
+            self._tabs_built = set()
+            built = self._tabs_built
+        if key in built:
+            return
+        frame = self._tab_frames[key]
+        if key == "translator":
+            ui_panels.build_translator_panel(self, frame)
+            self._sync_translation_provider_combo()
+            self._sync_overlay_toggle_ui()
+            # OCR combo vive en Traductor; status liviano al construir
+            self.after(0, self._refresh_ocr_status)
+        elif key == "hotkeys":
+            ui_panels.build_shortcuts_panel(self, frame)
+        built.add(key)
+
+    def _deferred_startup_status(self):
+        # Sin forzar OneOCR; mensaje RapidOCR + pedido.
+        try:
+            self._refresh_ocr_status()
+        except Exception:
+            pass
+
+    def _switch_tab(self, key: str):
+        self._active_tab = key
+        self._ensure_tab_built(key)
+        for name, frame in self._tab_frames.items():
+            frame.pack_forget()
+        self._tab_frames[key].pack(fill="both", expand=True)
+        for name, (btn, under) in getattr(self, "_nav_btns", {}).items():
+            active = name == key
+            btn.configure(
+                text_color="#f0e9db" if active else "#8f9a9b",
+                fg_color="#20292e" if (active and name == "hotkeys") else "transparent",
+            )
+            under.configure(fg_color=theme.ACCENT if active else "transparent")
+        self._on_tab_changed(key)
+
+    def _on_tab_changed(self, _tab_name=None):
+        self._update_layer_controls_visibility()
+
+    def _update_conditional_ui(self):
+        self._update_layer_controls_visibility()
+        self._sync_overlay_toggle_ui()
+
+    def _update_layer_controls_visibility(self):
+        if not hasattr(self, "layer_controls_frame"):
+            return
+        mode = getattr(self, "overlay_mode", "layer") or "layer"
+        packed = self.layer_controls_frame.winfo_manager() == "pack"
+        if mode == "layer" and not packed:
+            self.layer_controls_frame.pack(fill="x", padx=12, pady=(0, 12))
+        elif mode != "layer" and packed:
+            self.layer_controls_frame.pack_forget()
+
+    def _toggle_ia_setup(self, force_open: bool = False):
+        open_now = True if force_open else not getattr(self, "_ia_setup_open", False)
+        if force_open and getattr(self, "_ia_setup_open", False):
+            open_now = True
+        self._ia_setup_open = open_now
+        frame = getattr(self, "_ia_setup_frame", None)
+        if frame is None:
+            return
+        if open_now:
+            # insert after strip (gemma_panel)
+            frame.pack(fill="x", after=self.gemma_panel)
+        else:
+            frame.pack_forget()
+        self._refresh_gemma_status()
+
+    def _toggle_compact_window(self):
+        self._window_compact = not getattr(self, "_window_compact", False)
+        geo = theme.WINDOW_COMPACT if self._window_compact else theme.WINDOW_DEFAULT
+        self.geometry(geo)
+        if hasattr(self, "_compact_btn"):
+            self._compact_btn.configure(text="960" if self._window_compact else "860")
+
+    def _toggle_translator_advanced(self):
+        self._adv_open = not getattr(self, "_adv_open", False)
+        if self._adv_open:
+            self._adv_frame.pack(fill="x", pady=(0, 8), after=self._adv_btn)
+            self._refresh_ocr_status()
+        else:
+            self._adv_frame.pack_forget()
+
+    def _set_overlay_mode_ui(self, mode: str):
+        label = "Layer (ventana)" if mode == "layer" else "Over (sobre el juego)"
+        if hasattr(self, "overlay_mode_combo"):
+            self.overlay_mode_combo.set(label)
+        self.on_overlay_mode_changed(label)
+        self._sync_overlay_toggle_ui()
+
+    def _sync_overlay_toggle_ui(self):
+        mode = getattr(self, "overlay_mode", "layer") or "layer"
+        if hasattr(self, "_overlay_layer_btn"):
+            self._overlay_layer_btn.configure(
+                fg_color=theme.ACCENT if mode == "layer" else "transparent",
+                text_color=theme.ACCENT_INK if mode == "layer" else theme.TEXT_MUTED,
+            )
+        if hasattr(self, "_overlay_over_btn"):
+            self._overlay_over_btn.configure(
+                fg_color=theme.ACCENT if mode == "over" else "transparent",
+                text_color=theme.ACCENT_INK if mode == "over" else theme.TEXT_MUTED,
+            )
+        if hasattr(self, "_overlay_preview_caption"):
+            self._overlay_preview_caption.configure(
+                text=(
+                    "Layer añade una banda legible bajo el juego."
+                    if mode == "layer"
+                    else "Over cubre el texto original en su misma posición."
+                )
+            )
+        if hasattr(self, "overlay_mode_combo"):
+            label = "Layer (ventana)" if mode == "layer" else "Over (sobre el juego)"
+            try:
+                self.overlay_mode_combo.set(label)
+            except Exception:
+                pass
+
+    def _test_translate_now(self):
+        if not self.translator_region:
+            messagebox.showinfo(
+                "Región",
+                "Definí primero la región de diálogo del traductor.",
+            )
+            return
+        self.capture_manager.on_translate_hotkey()
 
     # ── Sesiones: lógica ─────────────────────────────────────────────────────
 
@@ -1019,33 +412,36 @@ class EstiloKaioApp(ctk.CTk):
         if active:
             self.session_combo.set(active["name"])
 
-        # Combos de idioma
+        # Combos de idioma (Traductor puede ser lazy)
         src = active.get("translator_source", "en") if active else "en"
         tgt = active.get("translator_target", "es") if active else "es"
         asst = active.get("assistant_language", "es") if active else "es"
 
-        src_label = next(
-            (lab for lab, code in self._translator_label_to_code.items() if code == src),
-            list(self._translator_label_to_code.keys())[0],
-        )
-        tgt_label = next(
-            (lab for lab, code in self._translator_label_to_code.items() if code == tgt),
-            list(self._translator_label_to_code.keys())[1],
-        )
-        asst_label = next(
-            (lab for lab, code in self._assistant_label_to_code.items() if code == asst),
-            list(self._assistant_label_to_code.keys())[0],
-        )
+        if hasattr(self, "_assistant_label_to_code") and hasattr(self, "assistant_lang_combo"):
+            asst_label = next(
+                (lab for lab, code in self._assistant_label_to_code.items() if code == asst),
+                list(self._assistant_label_to_code.keys())[0],
+            )
+            self.assistant_lang_combo.set(asst_label)
 
-        self.source_combo.set(src_label)
-        self.target_combo.set(tgt_label)
-        self.assistant_lang_combo.set(asst_label)
+        if hasattr(self, "_translator_label_to_code") and hasattr(self, "source_combo"):
+            src_label = next(
+                (lab for lab, code in self._translator_label_to_code.items() if code == src),
+                list(self._translator_label_to_code.keys())[0],
+            )
+            tgt_label = next(
+                (lab for lab, code in self._translator_label_to_code.items() if code == tgt),
+                list(self._translator_label_to_code.keys())[1],
+            )
+            self.source_combo.set(src_label)
+            self.target_combo.set(tgt_label)
+            src_name = TRANSLATOR_LANGUAGES.get(src, src)
+            tgt_name = TRANSLATOR_LANGUAGES.get(tgt, tgt)
+            if hasattr(self, "translator_hotkey_label"):
+                self.translator_hotkey_label.configure(
+                    text=f"Usa {self.translate_hotkey.upper()} para traducir ({src_name} → {tgt_name})"
+                )
 
-        src_name = TRANSLATOR_LANGUAGES.get(src, src)
-        tgt_name = TRANSLATOR_LANGUAGES.get(tgt, tgt)
-        self.translator_hotkey_label.configure(
-            text=f"Usa {self.translate_hotkey.upper()} para traducir ({src_name} → {tgt_name})"
-        )
         if hasattr(self, "assistant_hotkey_label"):
             self.assistant_hotkey_label.configure(
                 text=(
@@ -1063,26 +459,29 @@ class EstiloKaioApp(ctk.CTk):
                 text=self._overlay_pos_text(),
                 text_color="lime" if self.overlay_position else "gray",
             )
-        if hasattr(self, "ocr_engine_combo"):
+        if hasattr(self, "ocr_engine_combo") and hasattr(self, "_ocr_engine_label_to_id"):
             eid = (active or {}).get("ocr_engine") or self.default_ocr_engine or "oneocr"
             label = next(
                 (lab for lab, code in self._ocr_engine_label_to_id.items() if code == eid),
                 "OneOCR (recomendado)",
             )
             self.ocr_engine_combo.set(label)
-        self._refresh_ocr_status()
+        if hasattr(self, "ocr_status_label"):
+            self._refresh_ocr_status()
 
         # Regiones
         color_t = "lime" if self.translator_region else "gray"
         color_j = "lime" if self.journal_region else "gray"
-        self.translator_info_label.configure(
-            text=self.get_region_text(self.translator_region, "traductor"),
-            text_color=color_t,
-        )
-        self.journal_info_label.configure(
-            text=self.get_region_text(self.journal_region, "diario"),
-            text_color=color_j,
-        )
+        if hasattr(self, "translator_info_label"):
+            self.translator_info_label.configure(
+                text=self.get_region_text(self.translator_region, "traductor"),
+                text_color=color_t,
+            )
+        if hasattr(self, "journal_info_label"):
+            self.journal_info_label.configure(
+                text=self.get_region_text(self.journal_region, "diario"),
+                text_color=color_j,
+            )
 
         # Guía
         self._update_guide_info_label()
@@ -1223,7 +622,7 @@ class EstiloKaioApp(ctk.CTk):
         s["assistant_language"] = code
         self.save_config()
 
-    # ── Regiones / guía (Gemma) ─────────────────────────────────────────────
+    # ── Regiones / guía ─────────────────────────────────────────────────────
 
     def get_region_text(self, region, region_name):
         if region:
@@ -1349,14 +748,26 @@ class EstiloKaioApp(ctk.CTk):
                     f"Sesión “{session_name}”: guía vinculada pero no se encontró el archivo\n"
                     f"{missing_path}\nVolvé a cargarla (queda guardada en el perfil)."
                 ),
-                text_color="orange",
+                text_color=theme.WARNING,
             )
+            if hasattr(self, "guide_ready_chip"):
+                self.guide_ready_chip.configure(
+                    text="  archivo faltante  ",
+                    fg_color=theme.SURFACE_3,
+                    text_color=theme.WARNING,
+                )
             return
         if not self.guide_text:
             self.guide_info_label.configure(
                 text=f"Sesión “{session_name}”: sin guía cargada",
-                text_color="gray",
+                text_color=theme.TEXT_MUTED,
             )
+            if hasattr(self, "guide_ready_chip"):
+                self.guide_ready_chip.configure(
+                    text="  sin guía  ",
+                    fg_color=theme.SURFACE_3,
+                    text_color=theme.TEXT_MUTED,
+                )
             return
         path = ""
         if self.active_session:
@@ -1364,12 +775,19 @@ class EstiloKaioApp(ctk.CTk):
         name = os.path.basename(path) if path else "guía"
         n = len(self.guide_sections)
         self.guide_info_label.configure(
-            text=(
-                f"Sesión “{session_name}”: guía activa → {name}\n"
-                f"{n} secciones · {len(self.guide_text)} caracteres · se mantiene al reabrir"
-            ),
-            text_color="lime",
+            text=f"{name}",
+            text_color=theme.TEXT,
         )
+        if hasattr(self, "guide_session_hint"):
+            self.guide_session_hint.configure(
+                text=f"{n} secciones · {len(self.guide_text)} caracteres · sesión “{session_name}”"
+            )
+        if hasattr(self, "guide_ready_chip"):
+            self.guide_ready_chip.configure(
+                text="  lista  ",
+                fg_color="#1d2a22",
+                text_color="#96af96",
+            )
 
     def _parse_section_selection(self):
         """Devuelve ('auto'|'full'|int_id)."""
@@ -1544,12 +962,11 @@ class EstiloKaioApp(ctk.CTk):
 
     def _gemma_status_text(self) -> str:
         backend = BACKEND_LABELS.get(get_preferred_backend(), get_preferred_backend())
-        model_hint = resolve_model_id() if gemma_is_running() else DEFAULT_MODEL
         if gemma_is_running():
-            return f"Gemma/LiteRT: en marcha · {model_hint} · {backend}"
+            return f"{backend} · en ejecución"
         if self.litert_manager.is_installed():
-            return f"Gemma/LiteRT: apagado · {model_hint} · {backend} — usá Iniciar"
-        return "Gemma/LiteRT: no instalado — usá Setup"
+            return f"{backend} · detenida — usá Iniciar"
+        return f"{backend} · sin instalar — Setup"
 
     def _translation_provider_hint_text(self) -> str:
         p = normalize_translation_provider(
@@ -1558,22 +975,22 @@ class EstiloKaioApp(ctk.CTk):
         eta = TRANSLATION_PROVIDER_ETA.get(p, "")
         if p == "offline":
             return (
-                f"OCR → Offline local (sin internet, sin límites de API). "
-                f"Tiempo típico {eta}."
+                f"OCR → Offline: Hy-MT2 (Ollama) si está; si no, Marian. "
+                f"Sin cloud. Tiempo típico {eta}."
             )
         if p == "offline_gemma":
             cpu_note = ""
             if getattr(self, "gemma_backend", "cpu") == "cpu":
                 cpu_note = (
-                    " En CPU: borrador Hy/Marian rápido; Gemma puede tardar 1–3 min o timeout."
+                    " En CPU: borrador rápido; la IA local puede tardar 1–3 min o timeout."
                 )
             return (
-                f"OCR → borrador Hy-MT2 (Ollama) o Marian + Gemma en paralelo. "
-                f"Se muestra el borrador ya; Gemma reemplaza al terminar.{cpu_note}"
+                f"OCR → borrador offline + IA local en paralelo. "
+                f"Se muestra el borrador ya; la IA reemplaza al terminar.{cpu_note}"
             )
         return (
-            f"OCR → Gemma local. "
-            f"Requiere Iniciar si está apagado. Tiempo típico {eta}."
+            f"OCR → IA local. "
+            f"Requiere Iniciar si está apagada. Tiempo típico {eta}."
         )
 
     def on_translation_provider_changed(self, choice=None):
@@ -1585,6 +1002,10 @@ class EstiloKaioApp(ctk.CTk):
         provider = self._translation_provider_label_to_id.get(label, "gemma")
         self.translation_provider = provider
         self.translator.set_provider(provider)
+        if provider == "offline":
+            self.auto_start_gemma = False
+            if hasattr(self, "auto_start_gemma_var"):
+                self.auto_start_gemma_var.set(False)
         if hasattr(self, "translation_provider_hint"):
             self.translation_provider_hint.configure(
                 text=self._translation_provider_hint_text()
@@ -1592,7 +1013,7 @@ class EstiloKaioApp(ctk.CTk):
         self.save_config()
         name = TRANSLATION_PROVIDERS.get(provider, provider)
         self.update_status(f"Motor de traducción: {name}", "lime")
-        # Gemma queda visible siempre; solo Layer/Over es condicional
+        # Strip IA siempre visible; Layer/Over sigue condicional
         self._update_layer_controls_visibility()
 
     def _sync_translation_provider_combo(self):
@@ -1621,7 +1042,7 @@ class EstiloKaioApp(ctk.CTk):
         self.save_config()
         if gemma_is_running():
             self.update_status(
-                "Backend guardado. Reiniciá Gemma (Detener → Iniciar) para aplicarlo.",
+                "Backend guardado. Reiniciá IA local (Detener → Iniciar) para aplicarlo.",
                 "orange",
             )
 
@@ -1637,16 +1058,63 @@ class EstiloKaioApp(ctk.CTk):
             self.gemma_status_label.configure(text=self._gemma_status_text())
         except Exception:
             pass
+        running = gemma_is_running()
+        installed = False
+        try:
+            installed = self.litert_manager.is_installed()
+        except Exception:
+            pass
+        if hasattr(self, "_ia_status_pill"):
+            if running:
+                self._ia_status_pill.configure(
+                    text="  En ejecución  ",
+                    fg_color=theme.SUCCESS_BG,
+                    text_color="#b9d0b7",
+                )
+            else:
+                self._ia_status_pill.configure(
+                    text="  Detenida  ",
+                    fg_color="#232b30",
+                    text_color="#a9b0af",
+                )
+        if hasattr(self, "_ia_setup_title"):
+            self._ia_setup_title.configure(
+                text="Motor local listo" if running else "Prepara tu guía local"
+            )
+        if hasattr(self, "_ia_setup_copy"):
+            self._ia_setup_copy.configure(
+                text=(
+                    "El motor permanece en tu equipo. No se envían partidas ni consultas."
+                    if running
+                    else "Descargá el motor local para consultar guías sin salir del juego ni enviar datos."
+                )
+            )
+        if hasattr(self, "_ia_ready_chip"):
+            if running:
+                self._ia_ready_chip.configure(text="Listo", text_color=theme.SUCCESS)
+            elif installed:
+                self._ia_ready_chip.configure(text="Instalado", text_color=theme.ACCENT)
+            else:
+                self._ia_ready_chip.configure(text="Sin instalar", text_color="#a59b87")
+        if hasattr(self, "_ia_model_sub"):
+            backend = BACKEND_LABELS.get(get_preferred_backend(), "CPU")
+            self._ia_model_sub.configure(
+                text=(
+                    f"Cargado · {backend}"
+                    if running
+                    else ("Instalado · listo para iniciar" if installed else "Recomendado · listo para instalar")
+                )
+            )
 
     def setup_gemma_quick(self):
         if not messagebox.askyesno(
-            "Setup Gemma",
-            f"Se instalará litert-lm y Gemma 4 E4B (~3.7 GB).\n"
+            "Setup IA local",
+            f"Se instalará el motor local (~3.7 GB).\n"
             "Se borrarán modelos viejos (E2B) si existen.\n"
             "Necesita internet solo esta vez. ¿Continuar?",
         ):
             return
-        self.update_status("Setup Gemma en curso…", "yellow")
+        self.update_status("Setup IA local en curso…", "yellow")
 
         def worker():
             try:
@@ -1675,11 +1143,11 @@ class EstiloKaioApp(ctk.CTk):
                 self.after(
                     0,
                     lambda: (
-                        self.update_status("Setup Gemma OK", "lime"),
+                        self.update_status("Setup IA local OK", "lime"),
                         self._refresh_gemma_status(),
                         messagebox.showinfo(
-                            "Gemma",
-                            "Modelo listo. Pulsá Iniciar y después usá el atajo de traducir.",
+                            "IA local",
+                            "Motor listo. Pulsá Iniciar y después usá el atajo de traducir.",
                         ),
                     ),
                 )
@@ -1688,15 +1156,15 @@ class EstiloKaioApp(ctk.CTk):
                 self.after(
                     0,
                     lambda m=err: (
-                        self.update_status(f"Setup Gemma falló: {m}", "red"),
-                        messagebox.showerror("Setup Gemma", m),
+                        self.update_status(f"Setup IA local falló: {m}", "red"),
+                        messagebox.showerror("Setup IA local", m),
                     ),
                 )
 
         threading.Thread(target=worker, daemon=True).start()
 
     def start_gemma_quick(self):
-        self.update_status("Iniciando Gemma (LiteRT)…", "yellow")
+        self.update_status("Iniciando IA local…", "yellow")
 
         def worker():
             try:
@@ -1709,7 +1177,7 @@ class EstiloKaioApp(ctk.CTk):
                 self.after(
                     0,
                     lambda: (
-                        self.update_status("Gemma (LiteRT) listo", "lime"),
+                        self.update_status("IA local lista", "lime"),
                         self._refresh_gemma_status(),
                     ),
                 )
@@ -1719,7 +1187,7 @@ class EstiloKaioApp(ctk.CTk):
                     0,
                     lambda m=err: (
                         self.update_status(m, "red"),
-                        messagebox.showerror("Gemma", m),
+                        messagebox.showerror("IA local", m),
                         self._refresh_gemma_status(),
                     ),
                 )
@@ -1728,21 +1196,21 @@ class EstiloKaioApp(ctk.CTk):
 
     def stop_gemma_quick(self):
         if not messagebox.askyesno(
-            "Detener Gemma",
-            "Se cerrará el servidor LiteRT-LM.\n¿Continuar?",
+            "Detener IA local",
+            "Se cerrará el motor local.\n¿Continuar?",
         ):
             return
         result = self.litert_manager.stop_server()
         self._refresh_gemma_status()
         if result.get("killed"):
-            self.update_status("Gemma (LiteRT) detenido", "orange")
+            self.update_status("IA local detenida", "orange")
         else:
-            self.update_status("No había proceso LiteRT activo", "orange")
+            self.update_status("No había motor local activo", "orange")
 
     def purge_gemma_legacy_quick(self):
         if not messagebox.askyesno(
             "Borrar modelos viejos",
-            "Se eliminarán gemma4-e2b y otros modelos legacy de LiteRT.\n"
+            "Se eliminarán modelos legacy del motor local.\n"
             "¿Continuar?",
         ):
             return
@@ -1779,7 +1247,24 @@ class EstiloKaioApp(ctk.CTk):
         self.consult_guide(query)
 
     def update_status(self, message, color="lime"):
-        self.status_label.configure(text=f"Estado: {message}", text_color=color)
+        color_map = {
+            "lime": theme.SUCCESS,
+            "yellow": theme.WARNING,
+            "orange": theme.WARNING,
+            "red": theme.DANGER,
+            "cyan": theme.ACCENT,
+        }
+        tc = color_map.get(color, color)
+        self.status_label.configure(text=message, text_color=tc)
+        if hasattr(self, "status_dot"):
+            self.status_dot.configure(text_color=tc)
+        if hasattr(self, "status_mid_label"):
+            hk = (
+                f"{self.translate_hotkey.upper()} Traducir  ·  "
+                f"{self.assistant_hotkey.upper()} Guía  ·  "
+                f"{self.stop_overlay_hotkey.upper()} Overlay"
+            )
+            self.status_mid_label.configure(text=hk)
 
     @staticmethod
     def _translation_is_error(text: str) -> bool:
@@ -2077,8 +1562,9 @@ class EstiloKaioApp(ctk.CTk):
             provider = normalize_translation_provider(
                 config.get("translation_provider") or "offline"
             )
-            if provider == "offline" and bool(config.get("auto_start_gemma", False)):
-                provider = "offline_gemma"
+            # Offline puro: nunca forzar híbrido ni arrancar IA al abrir.
+            if provider == "offline":
+                self.auto_start_gemma = False
             self.translation_provider = provider
             set_preferred_backend(self.gemma_backend)
             legacy_overlay = config.get("overlay_mode")
@@ -2121,16 +1607,16 @@ class EstiloKaioApp(ctk.CTk):
     def consult_guide(self, query_text, force_auto=False):
         if not gemma_is_running():
             self._show_alert(
-                "Gemma no disponible",
-                "La guía usa Gemma (LiteRT), la misma IA que la traducción con Gemma.\n\n"
-                "Iniciá Gemma con el botón «Iniciar» en la barra superior.\n\n"
+                "IA local no disponible",
+                "La guía usa la IA local (mismo motor que la traducción).\n\n"
+                "Iniciá la IA con el botón «Iniciar» en la barra superior.\n\n"
                 "No hace falta Ollama ni ningún otro motor.",
                 kind="warning",
             )
-            self.update_status("Gemma apagado — guía requiere Iniciar Gemma", "orange")
+            self.update_status("IA local apagada — guía requiere Iniciar", "orange")
             return
 
-        self.update_status("Consultando guía (Gemma)…", "yellow")
+        self.update_status("Consultando guía (IA local)…", "yellow")
         lang = (
             self.active_session.get("assistant_language", "es")
             if self.active_session
@@ -2215,6 +1701,15 @@ class EstiloKaioApp(ctk.CTk):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _update_guide_answer_preview(self, query_text: str, answer: str):
+        if hasattr(self, "guide_answer_question"):
+            self.guide_answer_question.configure(text=query_text or "…")
+        if hasattr(self, "guide_answer_box"):
+            self.guide_answer_box.configure(state="normal")
+            self.guide_answer_box.delete("1.0", "end")
+            self.guide_answer_box.insert("1.0", answer or "")
+            self.guide_answer_box.configure(state="disabled")
+
     def _show_assistant_response(self, query_text, result, warned_full=False):
         if isinstance(result, str):
             AssistantResponseWindow(
@@ -2226,6 +1721,7 @@ class EstiloKaioApp(ctk.CTk):
                 continue_source=None,
                 felipe_text=None,
             )
+            self._update_guide_answer_preview(query_text, result)
             self.update_status("Consulta completada", "lime")
             return
 
@@ -2235,7 +1731,7 @@ class EstiloKaioApp(ctk.CTk):
         felipe = result.get("felipe")
         if result.get("error"):
             self.update_status(result["error"], "red")
-            messagebox.showerror("Gemma / Guía", result["error"])
+            messagebox.showerror("Guía / IA local", result["error"])
             return
 
         AssistantResponseWindow(
@@ -2247,6 +1743,7 @@ class EstiloKaioApp(ctk.CTk):
             continue_source=continue_source,
             felipe_text=felipe,
         )
+        self._update_guide_answer_preview(query_text, steps)
         status = "Consulta completada"
         if warned_full:
             status += " (usaste toda la guía: menos fiable)"
@@ -2283,7 +1780,7 @@ class EstiloKaioApp(ctk.CTk):
                 "El OCR leyó español e inglés en la misma captura.\n\n"
                 "Suele pasar si el cartel de traducción anterior seguía "
                 "encima del juego al capturar.\n"
-                "No es por el modo Offline + Gemma en paralelo: el OCR "
+                "No es por el modo Offline + IA en paralelo: el OCR "
                 "corre una sola vez, antes de traducir.\n\n"
                 "La app cierra el cartel automáticamente al traducir; "
                 "si persiste, usá Alt+X antes de capturar.",
@@ -2320,26 +1817,26 @@ class EstiloKaioApp(ctk.CTk):
                 def _ui():
                     _clear_refining()
                     short = err if len(err) <= 120 else err[:117] + "…"
-                    if err == "Gemma apagado — solo borrador Offline":
+                    if "apagado" in (err or "").lower():
                         self._show_alert(
-                            "Gemma no disponible",
-                            "El servidor Gemma no está en ejecución.\n\n"
+                            "IA local no disponible",
+                            "El motor local no está en ejecución.\n\n"
                             "Se muestra solo el borrador Offline.\n\n"
-                            "Para usar Gemma: menú → Setup Gemma → Iniciar servidor.",
+                            "Para usar IA local: Setup → Iniciar.",
                             kind="warning",
                         )
                         self.update_status(
-                            "Gemma apagado — solo borrador Offline", "orange"
+                            "IA local apagada — solo borrador offline", "orange"
                         )
                     else:
                         self._show_alert(
-                            "Error en Gemma",
-                            "No se pudo traducir con Gemma:\n\n"
+                            "Error en IA local",
+                            "No se pudo traducir con IA local:\n\n"
                             f"{err}\n\n"
                             "Se mantiene el borrador Offline.",
                         )
                         self.update_status(
-                            f"Gemma falló: {short} (borrador Offline visible)",
+                            f"IA local falló: {short} (borrador Offline visible)",
                             "orange",
                         )
 
@@ -2414,7 +1911,7 @@ class EstiloKaioApp(ctk.CTk):
                 if prev_over is not None and not is_err:
                     prev_over.update_results(results_list)
                     self.update_status(
-                        f"Over: {len(sections)} bloque(s) (Gemma)", "lime"
+                        f"Over: {len(sections)} bloque(s) (IA local)", "lime"
                     )
                     return
             else:
@@ -2422,7 +1919,7 @@ class EstiloKaioApp(ctk.CTk):
                 if prev_layer is not None and not is_err:
                     prev_layer.update_sections(sections)
                     self.update_status(
-                        f"Layer: {len(sections)} bloque(s) (Gemma)", "lime"
+                        f"Layer: {len(sections)} bloque(s) (IA local)", "lime"
                     )
                     return
 
@@ -2469,7 +1966,7 @@ class EstiloKaioApp(ctk.CTk):
             self.update_status(f"Error: {short}", "red")
         elif refining:
             self.update_status(
-                "Borrador Offline · Gemma traduciendo el original…", "yellow"
+                "Borrador Offline · IA local refinando…", "yellow"
             )
         else:
             tag = "Over" if mode == "over" else "Layer"
@@ -2494,24 +1991,30 @@ class EstiloKaioApp(ctk.CTk):
         self._geom_save_after_id = self.after(400, _persist)
 
     def _startup_local_models(self):
-        """Al abrir: inicia Gemma si el usuario lo pidió."""
+        """Al abrir: inicia IA local solo si el usuario lo pidió y el motor la usa."""
         if not self.auto_start_gemma:
             return
-        self.update_status("Iniciando Gemma…", "yellow")
+        provider = normalize_translation_provider(
+            getattr(self, "translation_provider", "offline")
+        )
+        if provider == "offline":
+            # Offline Marian/Hy no necesita LiteRT al arrancar.
+            return
+        self.update_status("Iniciando IA local…", "yellow")
 
         def worker():
             notes = []
             try:
                 if self.litert_manager.is_running():
-                    notes.append("Gemma OK")
+                    notes.append("IA local OK")
                 elif self.litert_manager.is_installed():
                     self.litert_manager.start_server(backend=self.gemma_backend)
-                    notes.append("Gemma iniciado")
+                    notes.append("IA local iniciada")
                 else:
-                    notes.append("Gemma: falta Setup")
+                    notes.append("IA local: falta Setup")
             except Exception as e:
-                notes.append(f"Gemma: {e}")
-                print(f"Startup Gemma: {e}")
+                notes.append(f"IA local: {e}")
+                print(f"Startup IA local: {e}")
 
             summary = " · ".join(notes) if notes else "Sin cambios"
             color = "lime" if notes and "falta" not in summary else "orange"
